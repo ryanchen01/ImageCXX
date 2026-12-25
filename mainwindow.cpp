@@ -1240,14 +1240,26 @@ DocumentWidget *MainWindow::addDocument(Image image, const QString &lut, std::op
         auto guard = std::move(activation);
         auto *active = activeDocument();
         // A source slice may finish decoding after the user selects an overlay.
-        const bool overlaySelected = activeOverlay() != nullptr;
-        const bool shouldActivate = !overlaySelected && active == document;
+        auto *overlay = activeOverlay();
+        const bool shouldActivate = !overlay && active == document;
+        QPointer<QWidget> restoreFocus;
+        if (overlay) {
+            // The editor or an orthogonal pane may have focus. If activation is
+            // still pending, the previous source window is no longer the target.
+            restoreFocus = QApplication::activeWindow();
+            if (!restoreFocus || qobject_cast<DocumentWidget *>(restoreFocus.data()))
+                restoreFocus = overlay;
+        }
         const QString token = shouldActivate && guard ? std::exchange(guard->token, {}) : QString{};
         if (!token.isEmpty()) qputenv("XDG_ACTIVATION_TOKEN", token.toUtf8());
         document->setAttribute(Qt::WA_ShowWithoutActivating, !shouldActivate);
         document->show();
         document->setAttribute(Qt::WA_ShowWithoutActivating, false);
-        if (overlaySelected) return;
+        if (overlay) {
+            // Some Qt backends queue WindowActivate even with WA_ShowWithoutActivating.
+            if (restoreFocus) restoreFocus->activateWindow();
+            return;
+        }
         setActiveDocument(active);
         if (active && active->isVisible()) {
             active->raise();

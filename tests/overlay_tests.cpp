@@ -300,6 +300,31 @@ TEST(Overlay, GpuAlignsCalibratedPixelsAndPreservesNativeAlpha)
     EXPECT_EQ(overlayColor(overlay->viewer, {1.5, 1.5}).green(), 0);
 }
 
+TEST(Overlay, LateSourceWindowsPreserveOverlayUntilUserSelectsSource)
+{
+    MainWindow window;
+    auto *other = window.addDocument(Image::allocate(PixelType::UInt8, {5, 4, 3}));
+    auto *source = window.addDocument(Image::allocate(PixelType::UInt8, {5, 4, 3}));
+    window.executeCommand("view.overlay");
+    auto *action = window.findChild<QAction *>("view.overlay");
+    ASSERT_NE(action, nullptr);
+    ASSERT_TRUE(action->isChecked());
+
+    // Deliver both first slices before processing the queued window activations.
+    other->viewer->sliceReady();
+    source->viewer->sliceReady();
+    QApplication::processEvents();
+    ASSERT_TRUE(other->isVisible());
+    ASSERT_TRUE(source->isVisible());
+    EXPECT_TRUE(action->isChecked());
+    EXPECT_EQ(window.activeDocument(), source);
+
+    QEvent activated(QEvent::WindowActivate);
+    QApplication::sendEvent(other, &activated);
+    EXPECT_FALSE(action->isChecked());
+    EXPECT_EQ(window.activeDocument(), other);
+}
+
 TEST(Overlay, StackCommandsUseVisibleLayerColorsWithoutChangingSources)
 {
     for (bool project : {false, true}) {
