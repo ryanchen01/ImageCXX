@@ -57,6 +57,7 @@
 #include <QTreeWidget>
 #include <QUuid>
 #include <QVBoxLayout>
+#include <QWindow>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -1382,6 +1383,11 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
 {
     if (event->type() == QEvent::Show) {
         auto *window = qobject_cast<QWidget *>(watched);
+        // Keep Qt ownership for cleanup, but let the desktop stack and minimize
+        // each workspace window independently of the launcher.
+        if (window && window->windowType() == Qt::Window && window->parentWidget() == this && !window->isModal()) {
+            if (auto *handle = window->windowHandle()) handle->setTransientParent(nullptr);
+        }
         if (window && (window == this || panels_.values().contains(window))) {
             keepWindowOnScreen(window);
             QTimer::singleShot(0, window, [window] { keepWindowOnScreen(window); });
@@ -1603,7 +1609,9 @@ void MainWindow::closeEvent(QCloseEvent *event)
     settings.setValue("launcherGeometry", saveGeometry());
     settings.setValue("panels", panelLayout());
     clearDocuments();
-    for (auto *window : panels_) window->hide();
+    // Independent windows (including text and plot windows) can keep the app running.
+    for (auto *window : findChildren<QWidget *>(QString{}, Qt::FindDirectChildrenOnly))
+        if (window->windowType() == Qt::Window) window->hide();
     event->accept();
 }
 

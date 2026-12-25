@@ -37,6 +37,7 @@
 #include <QMessageBox>
 #include <QMimeData>
 #include <QMouseEvent>
+#include <QPlainTextEdit>
 #include <QPrintPreviewDialog>
 #include <QPrintPreviewWidget>
 #include <QPrinter>
@@ -147,15 +148,21 @@ TEST(Desktop, StartsCompactAndOpensIndependentImageAndToolWindows)
     }
     auto *first = window.addDocument(Image::allocate(PixelType::UInt8, {16, 16}));
     auto *second = window.addDocument(Image::allocate(PixelType::UInt8, {16, 16}));
-    QCoreApplication::processEvents();
+    ASSERT_TRUE(waitFor([&] { return first->isVisible() && second->isVisible(); }));
     EXPECT_TRUE(first->isWindow()); EXPECT_TRUE(second->isWindow());
     EXPECT_NE(first->window(), second->window()); EXPECT_NE(first->window(), window.window());
+    for (auto *image : {first, second}) {
+        ASSERT_NE(image->windowHandle(), nullptr);
+        EXPECT_EQ(image->windowHandle()->transientParent(), nullptr);
+    }
     ASSERT_EQ(window.documents().size(), 2);
     QEvent activated(QEvent::WindowActivate); QCoreApplication::sendEvent(first, &activated);
     EXPECT_EQ(window.activeDocument(), first);
     window.showPanel("display");
     ASSERT_TRUE(window.panel("display")->isWindow()); EXPECT_TRUE(window.panel("display")->isVisible());
     EXPECT_EQ(window.activeDocument(), first);
+    ASSERT_NE(window.panel("display")->windowHandle(), nullptr);
+    EXPECT_EQ(window.panel("display")->windowHandle()->transientParent(), nullptr);
     auto *gamma = window.panel("display")->findChild<QDoubleSpinBox *>("displayGamma");
     if (!gamma) for (auto *spin : window.panel("display")->findChildren<QDoubleSpinBox *>())
         if (spin->minimum() == .05 && spin->maximum() == 20) gamma = spin;
@@ -166,6 +173,29 @@ TEST(Desktop, StartsCompactAndOpensIndependentImageAndToolWindows)
     first->close(); QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     EXPECT_EQ(window.documents().size(), 1); EXPECT_EQ(window.activeDocument(), second);
     EXPECT_TRUE(window.isVisible());
+}
+
+TEST(Desktop, LauncherClosesIndependentTextWindowsAndKeepsModalPromptsAttached)
+{
+    MainWindow window;
+    window.show();
+    window.commands().execute("file.text");
+    auto *editor = window.findChild<QPlainTextEdit *>();
+    ASSERT_NE(editor, nullptr);
+    auto *text = editor->window();
+    ASSERT_TRUE(text->isVisible());
+    ASSERT_NE(text->windowHandle(), nullptr);
+    EXPECT_EQ(text->windowHandle()->transientParent(), nullptr);
+
+    QDialog prompt(&window);
+    prompt.setModal(true);
+    prompt.show();
+    ASSERT_NE(prompt.windowHandle(), nullptr);
+    EXPECT_EQ(prompt.windowHandle()->transientParent(), window.windowHandle());
+    prompt.close();
+
+    ASSERT_TRUE(window.close());
+    EXPECT_FALSE(text->isVisible());
 }
 
 TEST(Desktop, PointerStartsSelectedBeforeSelectionToolsAndAppliesToEveryPlane)
@@ -288,7 +318,7 @@ TEST(Desktop, SynchronizedWindowsUseOneDocumentAndKeepOtherWindowsIndependent)
     for (auto *viewWindow : {xzWindow, yzWindow}) {
         EXPECT_EQ(viewWindow->parentWidget(), document->parentWidget());
         ASSERT_NE(viewWindow->windowHandle(), nullptr);
-        EXPECT_NE(viewWindow->windowHandle()->transientParent(), document->windowHandle());
+        EXPECT_EQ(viewWindow->windowHandle()->transientParent(), nullptr);
     }
     if (QApplication::platformName() == "xcb") {
         const auto position = xzWindow->pos();
