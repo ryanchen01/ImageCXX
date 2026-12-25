@@ -997,7 +997,12 @@ TEST(Desktop, ResliceRemembersAllAcceptedOptionsAndKeepsInterpolationSpacingAfte
         auto *source = window.addDocument(Image::allocate(PixelType::UInt8, {8, 6, 4}));
         source->viewer->setLut("hot");
         source->viewer->setInverted(true);
-        if (attempt == 0) window.executeCommand("view.overlay");
+        if (attempt == 0) {
+            window.executeCommand("view.overlay");
+            // Selecting the source again should use its raw pixels and display settings.
+            QEvent activated(QEvent::WindowActivate);
+            QCoreApplication::sendEvent(source, &activated);
+        }
         bool prompted = false;
         QTimer::singleShot(0, &window, [&] {
             auto *dialog = window.findChild<QDialog *>("resliceDialog"); EXPECT_NE(dialog, nullptr);

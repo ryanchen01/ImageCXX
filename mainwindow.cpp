@@ -235,40 +235,43 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), jobs_(nullptr, 2)
                 updatePanels();
             });
     });
-    commands_.add({"stacks.reslice", tr("Reslice..."), QT_TRANSLATE_NOOP("CommandCategories", "Stacks"), {}, true, {}, [this](const QVariantMap &) {
-        const auto *document = activeDocument();
+    const auto runStackCommand = [this](bool project) {
+        auto *document = activeDocument();
         if (!document) return;
-        const Image input = document->image;
-        const auto lut = document->viewer->lut();
-        const bool inverted = document->viewer->isInverted();
-        const auto options = showResliceDialog(this, input);
-        if (!options) return;
-        auto output = std::make_shared<Image>();
-        jobs_.submit(tr("Reslice"), [input, options = *options, output](auto stop, auto progress) {
-            *output = reslice(input, options, stop, progress);
-        }, [this, output, lut, inverted](auto error) {
+        auto *overlay = activeOverlay();
+        const auto lut = overlay ? QString{} : document->viewer->lut();
+        const bool inverted = !overlay && document->viewer->isInverted();
+        const auto run = [this, project, lut, inverted](const Image &input) {
+            const auto submit = [this, &input, lut, inverted](const QString &title, auto operation, auto options) {
+                if (!options) return;
+                auto output = std::make_shared<Image>();
+                jobs_.submit(title, [input, operation, options = *options, output](auto stop, auto progress) {
+                    *output = operation(input, options, stop, progress);
+                }, [this, output, lut, inverted](auto error) {
+                    if (showJobError(error)) return;
+                    addDocument(*output, lut, inverted)->modified = true;
+                    updatePanels();
+                });
+            };
+            if (project) submit(tr("3D Project"), project3D, showProjectionDialog(this, input, jobs_));
+            else submit(tr("Reslice"), reslice, showResliceDialog(this, input));
+        };
+        if (!overlay) {
+            const Image input = document->image;
+            run(input);
+            return;
+        }
+        auto stack = std::make_shared<Image>();
+        jobs_.submit(tr("Rendering overlay"), overlay->renderStack(stack), [this, stack, run](auto error) {
             if (showJobError(error)) return;
-            addDocument(*output, lut, inverted)->modified = true;
-            updatePanels();
+            // Finish the render job before entering the modal dialog's event loop.
+            QTimer::singleShot(0, this, [stack, run] { run(*stack); });
         });
-    }});
-    commands_.add({"stacks.project3d", tr("3D Project..."), QT_TRANSLATE_NOOP("CommandCategories", "Stacks"), {}, true, {}, [this](const QVariantMap &) {
-        const auto *document = activeDocument();
-        if (!document) return;
-        const Image input = document->image;
-        const auto lut = document->viewer->lut();
-        const bool inverted = document->viewer->isInverted();
-        const auto options = showProjectionDialog(this, input, jobs_);
-        if (!options) return;
-        auto output = std::make_shared<Image>();
-        jobs_.submit(tr("3D Project"), [input, options = *options, output](auto stop, auto progress) {
-            *output = project3D(input, options, stop, progress);
-        }, [this, output, lut, inverted](auto error) {
-            if (showJobError(error)) return;
-            addDocument(*output, lut, inverted)->modified = true;
-            updatePanels();
-        });
-    }});
+    };
+    commands_.add({"stacks.reslice", tr("Reslice..."), QT_TRANSLATE_NOOP("CommandCategories", "Stacks"), {}, true, {},
+                   [runStackCommand](const QVariantMap &) { runStackCommand(false); }});
+    commands_.add({"stacks.project3d", tr("3D Project..."), QT_TRANSLATE_NOOP("CommandCategories", "Stacks"), {}, true, {},
+                   [runStackCommand](const QVariantMap &) { runStackCommand(true); }});
 
     registerAnalysisCommands();
 
@@ -1181,12 +1184,15 @@ DocumentWidget *MainWindow::addDocument(Image image, const QString &lut, std::op
         [this, document, activation = std::move(activation)]() mutable {
         auto guard = std::move(activation);
         auto *active = activeDocument();
-        const bool shouldActivate = active == document;
+        // A source slice may finish decoding after the user selects an overlay.
+        const bool overlaySelected = activeOverlay() != nullptr;
+        const bool shouldActivate = !overlaySelected && active == document;
         const QString token = shouldActivate && guard ? std::exchange(guard->token, {}) : QString{};
         if (!token.isEmpty()) qputenv("XDG_ACTIVATION_TOKEN", token.toUtf8());
         document->setAttribute(Qt::WA_ShowWithoutActivating, !shouldActivate);
         document->show();
         document->setAttribute(Qt::WA_ShowWithoutActivating, false);
+        if (overlaySelected) return;
         setActiveDocument(active);
         if (active && active->isVisible()) {
             active->raise();

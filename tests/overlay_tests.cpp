@@ -4,7 +4,13 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QDialog>
+#include <QDialogButtonBox>
+#include <QDoubleSpinBox>
 #include <QDir>
+#include <QPushButton>
+#include <QSettings>
+#include <QTimer>
+#include <cstring>
 #include <QElapsedTimer>
 #include <QLabel>
 #include <QMenu>
@@ -292,6 +298,68 @@ TEST(Overlay, GpuAlignsCalibratedPixelsAndPreservesNativeAlpha)
     EXPECT_EQ(overlayColor(overlay->viewer, {3.5, 3.5}), QColor(Qt::black));
     EXPECT_NEAR(overlayColor(overlay->viewer, {2.5, 2.5}).red(), 128, 3);
     EXPECT_EQ(overlayColor(overlay->viewer, {1.5, 1.5}).green(), 0);
+}
+
+TEST(Overlay, StackCommandsUseVisibleLayerColorsWithoutChangingSources)
+{
+    for (bool project : {false, true}) {
+        QSettings settings;
+        const auto group = project ? "projection3d" : "reslice";
+        settings.remove(group);
+        MainWindow window;
+        auto top = Image::allocate(PixelType::UInt8, {5, 4, 3});
+        auto bottom = Image::allocate(PixelType::UInt8, {5, 4, 3});
+        std::memset(top.mutableData(), 85, top.byteCount());
+        std::memset(bottom.mutableData(), 40, bottom.byteCount());
+        auto *other = window.addDocument(top, "hot");
+        auto *source = window.addDocument(bottom);
+        other->viewer->setWindow(0, 255);
+        source->viewer->setWindow(0, 255);
+        window.executeCommand("view.overlay");
+        auto *layers = window.findChild<QTreeWidget *>("overlayImages");
+        ASSERT_NE(layers, nullptr);
+        layers->topLevelItem(0)->setCheckState(0, Qt::Checked);
+        ASSERT_TRUE(waitForOverlay([&] { return other->isVisible() && source->isVisible(); }));
+        ASSERT_TRUE(window.findChild<QAction *>("view.overlay")->isChecked());
+        window.executeCommand("view.orthogonal");
+        ASSERT_TRUE(window.findChild<OverlayWindow *>()->orthogonalViews());
+        EXPECT_FALSE(source->orthogonalViews());
+
+        QTimer accept;
+        QObject::connect(&accept, &QTimer::timeout, &window, [&] {
+            auto *dialog = window.findChild<QDialog *>(project ? "projection3dDialog" : "resliceDialog");
+            if (!dialog) return;
+            auto *ok = dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
+            if (!ok->isEnabled()) return;
+            if (project) {
+                dialog->findChild<QComboBox *>("projectionAxis")->setCurrentIndex(2);
+                dialog->findChild<QDoubleSpinBox *>("totalRotation")->setValue(0);
+                dialog->findChild<QDoubleSpinBox *>("interiorDepthCue")->setValue(0);
+            }
+            accept.stop();
+            ok->click();
+        });
+        QTimer::singleShot(5000, &window, [&window] {
+            if (auto *dialog = window.findChild<QDialog *>("projection3dDialog")) dialog->reject();
+            if (auto *dialog = window.findChild<QDialog *>("resliceDialog")) dialog->reject();
+        });
+        accept.start(10);
+        window.executeCommand(project ? "stacks.project3d" : "stacks.reslice");
+        ASSERT_TRUE(waitForOverlay([&] { return window.documents().size() == 3; }));
+        const auto &result = window.activeDocument()->image;
+        ASSERT_EQ(result.pixelType(), PixelType::RGB8);
+        // 50% hot red over gray 40, allowing for integer alpha rounding.
+        const auto x = result.width() / 2, y = result.height() / 2;
+        EXPECT_NEAR(result.sample(x, y), 148, 2);
+        EXPECT_NEAR(result.sample(x, y, 0, 0, 0, 1), 20, 2);
+        EXPECT_NEAR(result.sample(x, y, 0, 0, 0, 2), 20, 2);
+        EXPECT_FALSE(window.activeDocument()->viewer->isInverted());
+        EXPECT_FALSE(source->modified);
+        EXPECT_FALSE(other->modified);
+        EXPECT_EQ(source->image.sample(1, 1), 40);
+        EXPECT_EQ(other->image.sample(1, 1), 85);
+        settings.remove(group);
+    }
 }
 
 TEST(Overlay, OrthogonalViewsSynchronizePlanesSourcesMenuStateAndLifecycle)

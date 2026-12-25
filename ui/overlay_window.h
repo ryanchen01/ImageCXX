@@ -1,5 +1,6 @@
 #pragma once
 #include "document_widget.h"
+#include "app/job_scheduler.h"
 #include <array>
 #include <memory>
 #include <unordered_map>
@@ -26,6 +27,7 @@ public:
                      std::size_t channel = 0, std::size_t time = 0);
     void refreshDocuments(const QList<DocumentWidget *> &documents);
     void showEditor();
+    JobScheduler::Work renderStack(std::shared_ptr<Image> output) const;
 signals:
     void activated();
     void visibilityChanged();
@@ -37,6 +39,12 @@ protected:
     void hideEvent(QHideEvent *event) override;
     void closeEvent(QCloseEvent *event) override;
 private:
+    struct CheckedLayer {
+        DocumentWidget *document;
+        QString lut;
+        double opacity;
+    };
+    QList<CheckedLayer> checkedLayers() const;
     struct LayerPlanes {
         quint64 revision = 0;
         std::array<std::unique_ptr<ImageViewer>, 2> planes;

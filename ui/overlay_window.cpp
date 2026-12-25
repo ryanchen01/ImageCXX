@@ -1,4 +1,7 @@
 #include "overlay_window.h"
+#include "core/memory.h"
+#include "viewer/viewer_internal.h"
+#include <QPainter>
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QDialog>
@@ -15,6 +18,8 @@
 #include <QVBoxLayout>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <stdexcept>
 
 namespace imagecxx {
 OverlayWindow::OverlayWindow(DocumentWidget *document, QWidget *parent)
@@ -362,6 +367,144 @@ void OverlayWindow::removeDocument(DocumentWidget *document)
     }
 }
 
+QList<OverlayWindow::CheckedLayer> OverlayWindow::checkedLayers() const
+{
+    QList<CheckedLayer> checked;
+    for (int row = images_->topLevelItemCount() - 1; row >= 0; --row) {
+        auto *item = images_->topLevelItem(row);
+        auto *document = item->data(0, Qt::UserRole).value<DocumentWidget *>();
+        if (document == document_) {
+            QSignalBlocker block(images_);
+            item->setCheckState(0, Qt::Checked);
+        }
+        if (item->checkState(0) != Qt::Checked) continue;
+        checked.append({document, item->data(0, Qt::UserRole + 1).toString(),
+                        item->data(0, Qt::UserRole + 2).toInt() / 100.0});
+    }
+    return checked;
+}
+
+namespace {
+struct OverlayPlane {
+    std::array<std::size_t, 3> axes;
+    std::size_t slice;
+    QTransform transform;
+};
+
+std::optional<OverlayPlane> overlayPlane(const Image &reference, const Image &source,
+                                         std::array<double, 3> refPoint, std::array<std::size_t, 3> refAxes,
+                                         bool orthogonal, bool &incompatible)
+{
+    auto refNext = refPoint;
+    refNext[refAxes[2]] += 1.0;
+    const auto mapped = mapImagePosition(reference, source, refPoint);
+    const auto mappedNext = mapImagePosition(reference, source, refNext);
+    if (!mapped || !mappedNext) { incompatible = true; return std::nullopt; }
+    std::size_t docSliceAxis = 2;
+    double bestNormal = -1;
+    const auto &docMeta = source.metadata().axes;
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        const double spacing = axis < docMeta.size() ? docMeta[axis].spacing : 1.0;
+        const double weight = std::abs((*mappedNext)[axis] - (*mapped)[axis]) * spacing;
+        if (weight > bestNormal) { bestNormal = weight; docSliceAxis = axis; }
+    }
+    const std::array<std::size_t, 3> docAxes = docSliceAxis == 2 ? std::array<std::size_t, 3>{0, 1, 2}
+        : docSliceAxis == 1 ? std::array<std::size_t, 3>{0, 2, 1} : std::array<std::size_t, 3>{1, 2, 0};
+    if (docSliceAxis != 2 && source.shape().size() < 3) return std::nullopt;
+    const double mappedPlane = (*mapped)[docSliceAxis];
+    const auto planeExtent = source.dimension(docSliceAxis);
+    if (orthogonal && (mappedPlane < -0.5 || mappedPlane > double(planeExtent) - 0.5)) return std::nullopt;
+    const auto sliceIndex = std::size_t(std::clamp(std::round(mappedPlane), 0.0,
+        double(planeExtent - 1)));
+    const auto docPoint = [&](double u, double v) {
+        std::array<double, 3> p{};
+        p[docAxes[0]] = u;
+        p[docAxes[1]] = v;
+        p[docAxes[2]] = double(sliceIndex);
+        return p;
+    };
+    const auto origin = mapImagePosition(source, reference, docPoint(0, 0));
+    const auto x = mapImagePosition(source, reference, docPoint(1, 0));
+    const auto y = mapImagePosition(source, reference, docPoint(0, 1));
+    if (!origin || !x || !y) { incompatible = true; return std::nullopt; }
+    // Calibration describes pixel centers; the viewer draws pixel edges.
+    const double xx = (*x)[refAxes[0]] - (*origin)[refAxes[0]];
+    const double xy = (*x)[refAxes[1]] - (*origin)[refAxes[1]];
+    const double yx = (*y)[refAxes[0]] - (*origin)[refAxes[0]];
+    const double yy = (*y)[refAxes[1]] - (*origin)[refAxes[1]];
+    const QTransform transform(xx, xy, yx, yy,
+        (*origin)[refAxes[0]] + .5 - .5 * (xx + yx),
+        (*origin)[refAxes[1]] + .5 - .5 * (xy + yy));
+    return OverlayPlane{docAxes, sliceIndex, transform};
+}
+}
+
+JobScheduler::Work OverlayWindow::renderStack(std::shared_ptr<Image> output) const
+{
+    // Snapshot pixels and display settings on the GUI thread. Never scroll live viewers to render a stack.
+    struct Layer {
+        Image image;
+        double minimum, maximum, gamma, opacity;
+        int lut;
+        bool inverted, composite, linear;
+    };
+    std::vector<Layer> layers;
+    for (const auto &entry : checkedLayers()) {
+        if (entry.opacity <= 0) continue;
+        const auto *view = entry.document->viewer;
+        layers.push_back({entry.document->image, view->windowMinimum(), view->windowMaximum(), view->gamma(),
+                          entry.opacity, entry.lut == "hot" ? 1 : entry.lut == "viridis" ? 2 : 0,
+                          view->isInverted(), view->composite(), view->linearInterpolation()});
+    }
+    return [output, layers = std::move(layers), reference = document_->image, name = baseTitle(),
+            position = spatial_, orthogonal = orthogonal_, channel = viewer->channel()]
+           (std::stop_token stop, const JobScheduler::Progress &progress) {
+        auto shape = reference.shape();
+        if (shape.size() > 3) shape[3] = 1;
+        ImageMetadata metadata;
+        metadata.name = name;
+        metadata.axes = reference.metadata().axes;
+        metadata.direction = reference.metadata().direction;
+        const auto width = reference.width(), height = reference.height();
+        {
+            auto lock = detail::lockMemoryAllocation(stop);
+            detail::checkMemoryBudget(detail::checkedImageBytes(PixelType::RGB8, shape), detail::availableMemoryBytes());
+            *output = Image::allocate(PixelType::RGB8, shape, std::move(metadata));
+        }
+        auto *dst = output->mutableData();
+        QImage plane(int(width), int(height), QImage::Format_RGB888);
+        if (plane.isNull()) throw std::runtime_error(tr("Cannot allocate overlay plane").toStdString());
+        for (std::size_t t = 0; t < reference.frames(); ++t) {
+            for (std::size_t z = 0; z < reference.depth(); ++z) {
+                if (stop.stop_requested()) return;
+                plane.fill(Qt::black);
+                QPainter painter(&plane);
+                const std::array<double, 3> point{orthogonal ? double(position[0]) : double(width) / 2,
+                                                  orthogonal ? double(position[1]) : double(height) / 2, double(z)};
+                for (const auto &layer : layers) {
+                    bool invalid = false;
+                    const auto mapping = overlayPlane(reference, layer.image, point, {0, 1, 2}, orthogonal, invalid);
+                    if (!mapping) continue;
+                    const auto image = mapping->axes[2] == 2 ? layer.image : layer.image.permutedSpatialAxes(mapping->axes);
+                    const auto pixels = detail::renderSliceImage(image, mapping->slice, std::min(channel, image.channels() - 1),
+                        std::min(t, image.frames() - 1), layer.minimum, layer.maximum, layer.gamma, layer.lut,
+                        layer.inverted, layer.composite, {});
+                    painter.setTransform(mapping->transform);
+                    painter.setOpacity(layer.opacity);
+                    painter.setRenderHint(QPainter::SmoothPixmapTransform, layer.linear);
+                    painter.drawImage(0, 0, pixels);
+                }
+                painter.end();
+                for (int row = 0; row < plane.height(); ++row) {
+                    std::memcpy(dst, plane.constScanLine(row), width * 3);
+                    dst += width * 3;
+                }
+                progress(double(t * reference.depth() + z + 1) / (reference.frames() * reference.depth()));
+            }
+        }
+    };
+}
+
 void OverlayWindow::updateLayers()
 {
     if (synchronizing_ || !document_ || !isVisible()) return;
@@ -403,24 +546,7 @@ void OverlayWindow::updateLayers()
     setWindowTitle(baseTitle());
     updateNavigation(viewer->channel(), viewer->time());
 
-    struct CheckedLayer {
-        DocumentWidget *document;
-        QString lut;
-        double opacity;
-    };
-    QList<CheckedLayer> checked;
-    for (int row = images_->topLevelItemCount() - 1; row >= 0; --row) {
-        auto *item = images_->topLevelItem(row);
-        auto *document = item->data(0, Qt::UserRole).value<DocumentWidget *>();
-        if (document == document_) {
-            QSignalBlocker block(images_);
-            item->setCheckState(0, Qt::Checked);
-        }
-        if (item->checkState(0) != Qt::Checked) continue;
-        checked.append({document, item->data(0, Qt::UserRole + 1).toString(),
-                        item->data(0, Qt::UserRole + 2).toInt() / 100.0});
-    }
-
+    const auto checked = checkedLayers();
     QStringList incompatible;
     const auto markIncompatible = [&incompatible](const QString &name) {
         if (!incompatible.contains(name)) incompatible.append(name);
@@ -430,10 +556,10 @@ void OverlayWindow::updateLayers()
     QSet<DocumentWidget *> propagated{document_};
     document_->setPosition(spatial_[0], spatial_[1], spatial_[2], viewer->channel(), viewer->time());
     for (const auto &linked : document_->linkedDocuments()) if (linked) propagated.insert(linked);
+    const std::array<double, 3> refPoint = orthogonal_
+        ? std::array<double, 3>{double(spatial_[0]), double(spatial_[1]), double(spatial_[2])}
+        : std::array<double, 3>{double(reference.width()) / 2, double(reference.height()) / 2, double(spatial_[2])};
     const auto mappedPosition = [&](DocumentWidget *document) -> std::optional<std::array<std::size_t, 3>> {
-        const std::array<double, 3> refPoint = orthogonal_
-            ? std::array<double, 3>{double(spatial_[0]), double(spatial_[1]), double(spatial_[2])}
-            : std::array<double, 3>{double(reference.width()) / 2, double(reference.height()) / 2, double(spatial_[2])};
         const auto mapped = mapImagePosition(reference, document->image, refPoint);
         if (!mapped) { markIncompatible(document->title()); return std::nullopt; }
         auto position = document->spatialPosition();
@@ -472,51 +598,15 @@ void OverlayWindow::updateLayers()
         QList<ImageViewer::OverlayLayer> layers;
         for (const auto &entry : checked) {
             auto *document = entry.document;
-            const std::array<double, 3> refPoint = orthogonal_
-                ? std::array<double, 3>{double(spatial_[0]), double(spatial_[1]), double(spatial_[2])}
-                : std::array<double, 3>{double(reference.width()) / 2, double(reference.height()) / 2, double(spatial_[2])};
-            auto refNext = refPoint;
-            refNext[refAxes[2]] += 1.0;
-            const auto mapped = mapImagePosition(reference, document->image, refPoint);
-            const auto mappedNext = mapImagePosition(reference, document->image, refNext);
-            if (!mapped || !mappedNext) { markIncompatible(document->title()); continue; }
-            std::size_t docSliceAxis = 2;
-            double bestNormal = -1;
-            const auto &docMeta = document->image.metadata().axes;
-            for (std::size_t axis = 0; axis < 3; ++axis) {
-                const double spacing = axis < docMeta.size() ? docMeta[axis].spacing : 1.0;
-                const double weight = std::abs((*mappedNext)[axis] - (*mapped)[axis]) * spacing;
-                if (weight > bestNormal) { bestNormal = weight; docSliceAxis = axis; }
+            bool invalid = false;
+            const auto plane = overlayPlane(reference, document->image, refPoint, refAxes, orthogonal_, invalid);
+            if (!plane) {
+                if (invalid) markIncompatible(document->title());
+                continue;
             }
-            const std::array<std::size_t, 3> docAxes = docSliceAxis == 2 ? std::array<std::size_t, 3>{0, 1, 2}
-                : docSliceAxis == 1 ? std::array<std::size_t, 3>{0, 2, 1} : std::array<std::size_t, 3>{1, 2, 0};
-            if (docSliceAxis != 2 && document->image.shape().size() < 3) continue;
-            const double mappedPlane = (*mapped)[docSliceAxis];
-            const auto planeExtent = document->image.dimension(docSliceAxis);
-            if (orthogonal_ && (mappedPlane < -0.5 || mappedPlane > double(planeExtent) - 0.5)) continue;
-            const auto sliceIndex = std::size_t(std::clamp(std::round(mappedPlane), 0.0,
-                double(planeExtent - 1)));
-            const auto docPoint = [&](double u, double v) {
-                std::array<double, 3> p{};
-                p[docAxes[0]] = u;
-                p[docAxes[1]] = v;
-                p[docAxes[2]] = double(sliceIndex);
-                return p;
-            };
-            const auto origin = mapImagePosition(document->image, reference, docPoint(0, 0));
-            const auto x = mapImagePosition(document->image, reference, docPoint(1, 0));
-            const auto y = mapImagePosition(document->image, reference, docPoint(0, 1));
-            if (!origin || !x || !y) { markIncompatible(document->title()); continue; }
-            // Calibration describes pixel centers; the viewer draws pixel edges.
-            const double xx = (*x)[refAxes[0]] - (*origin)[refAxes[0]];
-            const double xy = (*x)[refAxes[1]] - (*origin)[refAxes[1]];
-            const double yx = (*y)[refAxes[0]] - (*origin)[refAxes[0]];
-            const double yy = (*y)[refAxes[1]] - (*origin)[refAxes[1]];
-            const QTransform transform(xx, xy, yx, yy,
-                (*origin)[refAxes[0]] + .5 - .5 * (xx + yx),
-                (*origin)[refAxes[1]] + .5 - .5 * (xy + yy));
+            const auto &[docAxes, sliceIndex, transform] = *plane;
             ImageViewer *layerViewer = document->viewer;
-            if (docSliceAxis != 2) {
+            if (docAxes[2] != 2) {
                 const int planeIndex = docAxes == std::array<std::size_t, 3>{0, 2, 1} ? 0 : 1;
                 auto &planeEntry = layerPlanes_[document];
                 const bool updated = planeEntry.revision != document->revision;
