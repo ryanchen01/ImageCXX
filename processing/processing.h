@@ -29,6 +29,10 @@ Image process(const Image &image, const ProcessingOptions &options,
               std::stop_token stop = {}, Progress progress = {});
 QString operationName(Operation operation);
 
+enum class CalculatorOperation { Add, Subtract, Multiply, Divide, BitAnd, BitOr, BitXor, Min, Max, Average };
+Image calculate(const Image &first, const Image &second, CalculatorOperation operation, bool floatResult = false,
+                std::stop_token stop = {}, Progress progress = {});
+
 enum class ResliceStart { Top, Left, Bottom, Right };
 struct ResliceOptions {
     // Distance between output planes, in the swept source axis's physical units.

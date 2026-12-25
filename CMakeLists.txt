@@ -28,7 +28,7 @@ add_library(imagecxx_core STATIC core/image.cpp core/roi.cpp core/history.cpp co
 target_include_directories(imagecxx_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(imagecxx_core PUBLIC Qt6::Core Qt6::Gui)
 
-add_library(imagecxx_processing STATIC processing/analysis.cpp processing/pixel_edit.cpp processing/processing.cpp processing/reslice.cpp processing/projection.cpp)
+add_library(imagecxx_processing STATIC processing/calculator.cpp processing/analysis.cpp processing/pixel_edit.cpp processing/processing.cpp processing/reslice.cpp processing/projection.cpp)
 target_link_libraries(imagecxx_processing PUBLIC imagecxx_core PRIVATE ${ITK_LIBRARIES})
 target_include_directories(imagecxx_processing SYSTEM PRIVATE ${ITK_INCLUDE_DIRS})
 target_link_directories(imagecxx_processing INTERFACE ${ITK_LIBRARY_DIRS})
@@ -131,7 +131,7 @@ endforeach()
 
 if(BUILD_TESTING)
     find_package(GTest CONFIG REQUIRED)
-    add_executable(imagecxx_tests tests/core_tests.cpp tests/processing_tests.cpp tests/gel_tests.cpp tests/io_tests.cpp tests/app_tests.cpp tests/update_tests.cpp)
+    add_executable(imagecxx_tests tests/core_tests.cpp tests/calculator_tests.cpp tests/processing_tests.cpp tests/gel_tests.cpp tests/io_tests.cpp tests/app_tests.cpp tests/update_tests.cpp)
     target_link_libraries(imagecxx_tests PRIVATE imagecxx_app TIFF::TIFF DCMTK::dcmdata GTest::gtest_main)
     add_executable(imagecxx_file_open_tests tests/file_open_tests.cpp app/file_open_service.cpp)
     target_include_directories(imagecxx_file_open_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

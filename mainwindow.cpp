@@ -235,6 +235,61 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), jobs_(nullptr, 2)
                 updatePanels();
             });
     });
+    commands_.add({"process.calculator", tr("Image Calculator"), QT_TRANSLATE_NOOP("CommandCategories", "Process"), {}, true, {}, [this](const QVariantMap &) {
+        const auto docs = documents();
+        if (docs.isEmpty()) return;
+        QDialog dialog(this);
+        dialog.setWindowTitle(tr("Image Calculator"));
+        dialog.setMinimumWidth(380);
+        auto *layout = new QFormLayout(&dialog);
+        auto *first = new QComboBox(&dialog);
+        auto *operation = new QComboBox(&dialog);
+        auto *second = new QComboBox(&dialog);
+        std::vector<Image> images;
+        for (auto *doc : docs) {
+            const auto label = QStringLiteral("%1. %2").arg(images.size() + 1).arg(doc->title());
+            first->addItem(label);
+            second->addItem(label);
+            images.push_back(doc->image);
+        }
+        if (activeDocument()) first->setCurrentIndex(int(docs.indexOf(activeDocument())));
+        if (docs.size() > 1 && first->currentIndex() == 0) second->setCurrentIndex(1);
+        using Op = CalculatorOperation;
+        operation->addItem(tr("Add"), int(Op::Add));
+        operation->addItem(tr("Subtract"), int(Op::Subtract));
+        operation->addItem(tr("Multiply"), int(Op::Multiply));
+        operation->addItem(tr("Divide"), int(Op::Divide));
+        operation->addItem(tr("AND"), int(Op::BitAnd));
+        operation->addItem(tr("OR"), int(Op::BitOr));
+        operation->addItem(tr("XOR"), int(Op::BitXor));
+        operation->addItem(tr("Min"), int(Op::Min));
+        operation->addItem(tr("Max"), int(Op::Max));
+        operation->addItem(tr("Average"), int(Op::Average));
+        layout->addRow(tr("Image 1"), first);
+        layout->addRow(tr("Operation"), operation);
+        layout->addRow(tr("Image 2"), second);
+        auto *floatResult = new QCheckBox(tr("32-bit Float result"), &dialog);
+        layout->addRow(floatResult);
+        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+        layout->addRow(buttons);
+        connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        if (dialog.exec() != QDialog::Accepted) return;
+
+        const auto op = Op(operation->currentData().toInt());
+        const auto name = tr("Result") + " · " + operation->currentText();
+        auto output = std::make_shared<Image>();
+        const bool useFloat = floatResult->isChecked();
+        jobs_.submit(tr("Image Calculator"), [a = images[first->currentIndex()], b = images[second->currentIndex()],
+                                               op, useFloat, output](auto stop, auto progress) {
+            *output = calculate(a, b, op, useFloat, stop, progress);
+        }, [this, output, name](auto error) {
+            if (showJobError(error)) return;
+            output->metadata().name = name;
+            addDocument(*output)->modified = true;
+            updatePanels();
+        });
+    }});
     const auto runStackCommand = [this](bool project) {
         auto *document = activeDocument();
         if (!document) return;
@@ -834,7 +889,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), jobs_(nullptr, 2)
     stacksMenu->setObjectName("stacksMenu");
     addItems(stacksMenu, {"stacks.reslice", "stacks.project3d"});
     addItems(menus["Process"], {"process.repeat", nullptr,
-        "process.gaussian", "process.median", "process.threshold", "process.dilate", "process.erode", "process.resample", nullptr});
+        "process.gaussian", "process.median", "process.threshold", "process.dilate", "process.erode", "process.resample", "process.calculator", nullptr});
     menus["Process"]->addMenu(stacksMenu);
     menus["Process"]->addSeparator();
     addItems(menus["Process"], {"process.batch"});
@@ -1488,7 +1543,7 @@ void MainWindow::executeCommand(const QString &id)
         const auto parameters = command.parameters.empty() ? std::optional<QVariantMap>(QVariantMap{}) : parameterForm(command);
         if (parameters) {
             commands_.execute(id, *parameters);
-            if ((id.startsWith("process.") && id != "process.repeat" && id != "process.batch") || id == "edit.smooth" || id == "edit.invert") {
+            if ((id.startsWith("process.") && !command.parameters.empty()) || id == "edit.smooth" || id == "edit.invert") {
                 repeatCommand_ = id;
                 repeatParameters_ = *parameters;
             }

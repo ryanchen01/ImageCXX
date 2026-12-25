@@ -136,6 +136,56 @@ void dropPaths(QWidget *target, const QStringList &paths)
 }
 } // namespace
 
+TEST(Desktop, ImageCalculatorCreatesSeparateResult)
+{
+    MainWindow window;
+    auto *action = window.findChild<QAction *>("process.calculator");
+    ASSERT_NE(action, nullptr);
+    EXPECT_FALSE(action->isEnabled());
+    auto input = Image::allocate(PixelType::UInt8, {2, 2});
+    input.setValue(std::array<std::size_t, 2>{0, 0}, 3);
+    auto *first = window.addDocument(input);
+    ASSERT_TRUE(action->isEnabled());
+    for (bool accept : {false, true}) {
+        if (accept) {
+            input.setValue(std::array<std::size_t, 2>{0, 0}, 9);
+            window.addDocument(input);
+        }
+        bool opened = false;
+        QTimer::singleShot(0, &window, [&] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            ASSERT_NE(dialog, nullptr);
+            opened = true;
+            EXPECT_EQ(dialog->windowTitle(), "Image Calculator");
+            auto *floatResult = dialog->findChild<QCheckBox *>();
+            EXPECT_NE(floatResult, nullptr);
+            if (floatResult) {
+                EXPECT_EQ(floatResult->text(), "32-bit Float result");
+                EXPECT_FALSE(floatResult->isChecked());
+                floatResult->setChecked(true);
+            }
+            const auto boxes = dialog->findChildren<QComboBox *>();
+            EXPECT_EQ(boxes.size(), 3);
+            if (boxes.size() == 3) {
+                EXPECT_EQ(boxes[0]->count(), accept ? 2 : 1);
+                EXPECT_EQ(boxes[2]->count(), boxes[0]->count());
+                EXPECT_EQ(boxes[1]->count(), 10);
+                boxes[1]->setCurrentText("Subtract");
+            }
+            dialog->done(accept ? QDialog::Accepted : QDialog::Rejected);
+        });
+        action->trigger();
+        ASSERT_TRUE(opened);
+        ASSERT_TRUE(finishJobs(window));
+        ASSERT_EQ(window.documents().size(), accept ? 3 : 1);
+    }
+    EXPECT_EQ(window.activeDocument()->image.pixelType(), PixelType::Float32);
+    EXPECT_EQ(window.activeDocument()->image.sample(0, 0), 6);
+    EXPECT_TRUE(window.activeDocument()->modified);
+    EXPECT_EQ(first->image.sample(0, 0), 3);
+    EXPECT_FALSE(first->modified);
+}
+
 TEST(Desktop, OverlappingSavesAreRejectedAndReservationsReleaseAfterCancellation)
 {
     for (bool cancel : {false, true}) {
