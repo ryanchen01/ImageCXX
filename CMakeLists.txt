@@ -32,6 +32,10 @@ add_library(imagecxx_processing STATIC processing/calculator.cpp processing/anal
 target_link_libraries(imagecxx_processing PUBLIC imagecxx_core PRIVATE ${ITK_LIBRARIES})
 target_include_directories(imagecxx_processing SYSTEM PRIVATE ${ITK_INCLUDE_DIRS})
 target_link_directories(imagecxx_processing INTERFACE ${ITK_LIBRARY_DIRS})
+if(MSVC)
+    # ITK filters instantiated for each pixel type and dimension exceed the default section limit.
+    target_compile_options(imagecxx_processing PRIVATE /bigobj)
+endif()
 
 add_library(imagecxx_io STATIC io/image_io.cpp io/image_import.cpp io/itk_io.cpp io/dicom_io.cpp)
 target_link_libraries(imagecxx_io PUBLIC imagecxx_core PRIVATE TIFF::TIFF ${ITK_LIBRARIES} ITKniftiio DCMTK::dcmdata DCMTK::dcmjpeg DCMTK::dcmjpls)
