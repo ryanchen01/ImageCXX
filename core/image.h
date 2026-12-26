@@ -5,6 +5,10 @@
 #include <QString>
 #include <QStringList>
 #include <array>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
+#include <type_traits>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -13,7 +17,38 @@
 
 namespace imagecxx {
 
-enum class PixelType { UInt8, UInt16, Int16, Float32, Float64, RGB8, RGBA8 };
+enum class PixelType { UInt8, UInt16, Int16, Float32, Float64, RGB8, RGBA8, Int8, Int32, UInt32, Int64, UInt64 };
+
+template <typename F>
+decltype(auto) dispatchComponent(PixelType type, F &&apply) {
+    switch (type) {
+    case PixelType::UInt8: case PixelType::RGB8: case PixelType::RGBA8:
+        return apply.template operator()<std::uint8_t>();
+    case PixelType::Int8: return apply.template operator()<std::int8_t>();
+    case PixelType::UInt16: return apply.template operator()<std::uint16_t>();
+    case PixelType::Int16: return apply.template operator()<std::int16_t>();
+    case PixelType::UInt32: return apply.template operator()<std::uint32_t>();
+    case PixelType::Int32: return apply.template operator()<std::int32_t>();
+    case PixelType::UInt64: return apply.template operator()<std::uint64_t>();
+    case PixelType::Int64: return apply.template operator()<std::int64_t>();
+    case PixelType::Float32: return apply.template operator()<float>();
+    case PixelType::Float64: return apply.template operator()<double>();
+    }
+    throw std::invalid_argument("Unknown pixel type");
+}
+
+template <typename T>
+T pixelCast(double value) {
+    if constexpr (std::is_integral_v<T>) {
+        if (std::isnan(value)) return 0;
+        // 64-bit integer maxima round up to a power of two in double.
+        if (value >= double(std::numeric_limits<T>::max())) return std::numeric_limits<T>::max();
+        if (value <= double(std::numeric_limits<T>::lowest())) return std::numeric_limits<T>::lowest();
+        value = std::round(value);
+    }
+    return static_cast<T>(value);
+}
+
 std::size_t bytesPerPixel(PixelType type);
 QString pixelTypeName(PixelType type);
 PixelType pixelTypeFromName(const QString &name);

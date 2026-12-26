@@ -49,11 +49,8 @@ inline std::size_t roundNonNegative(double value) {
 
 template <typename T>
 inline void writeTyped(std::byte *at, double value) {
-    if constexpr (std::is_integral_v<T>)
-        value = std::isnan(value) ? 0.0 : std::round(std::clamp(value,
-            double(std::numeric_limits<T>::lowest()), double(std::numeric_limits<T>::max())));
-    const T number = static_cast<T>(value);
-    std::memcpy(at, &number, sizeof(T));
+    const T converted = pixelCast<T>(value);
+    std::memcpy(at, &converted, sizeof(T));
 }
 
 inline bool clipRay2D(double o0, double d0, double h0, double o1, double d1, double h1,
@@ -746,18 +743,9 @@ Image project3D(const Image &image, const ProjectionOptions &options, std::stop_
         metadata.attributes.insert("ImageCXX.LastOperation", "3D Project");
         metadata.attributes.remove("ImageCXX.EmbeddedPlaneOrigin"); metadata.attributes.remove("ImageCXX.EmbeddedPlaneZUnit");
         auto output = Image::allocate(image.pixelType(), geometry.shape, metadata);
-        switch (image.pixelType()) {
-        case PixelType::UInt8: case PixelType::RGB8: case PixelType::RGBA8:
-            dispatchMethod<std::uint8_t>(image, output, options, stop, progress); break;
-        case PixelType::UInt16:
-            dispatchMethod<std::uint16_t>(image, output, options, stop, progress); break;
-        case PixelType::Int16:
-            dispatchMethod<std::int16_t>(image, output, options, stop, progress); break;
-        case PixelType::Float32:
-            dispatchMethod<float>(image, output, options, stop, progress); break;
-        case PixelType::Float64:
-            dispatchMethod<double>(image, output, options, stop, progress); break;
-        }
+        dispatchComponent(image.pixelType(), [&]<typename T> {
+            dispatchMethod<T>(image, output, options, stop, progress);
+        });
         return output;
     } catch (const std::bad_alloc &) {
         throw std::runtime_error(QCoreApplication::translate("Projection", "Memory allocation failed during 3D projection. The source image is unchanged.").toStdString());

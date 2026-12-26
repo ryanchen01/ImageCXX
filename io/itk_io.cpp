@@ -317,6 +317,7 @@ void writeScientific(const Image &input, const QString &path, std::stop_token st
         case PixelType::Int16: io->SetComponentType(itk::IOComponentEnum::SHORT); break;
         case PixelType::Float32: io->SetComponentType(itk::IOComponentEnum::FLOAT); break;
         case PixelType::Float64: io->SetComponentType(itk::IOComponentEnum::DOUBLE); break;
+        default: throw std::runtime_error(QCoreApplication::translate("ItkIo", "Scientific image pixel type is unsupported").toStdString());
         }
         auto &dictionary = io->GetMetaDataDictionary();
         if (nifti) {

@@ -58,10 +58,7 @@ inline T readTyped(const std::byte *at) {
 
 template <typename T>
 inline void writeTyped(std::byte *at, double value) {
-    if constexpr (std::is_integral_v<T>)
-        value = std::round(std::clamp(value, double(std::numeric_limits<T>::lowest()),
-                                      double(std::numeric_limits<T>::max())));
-    const T converted = static_cast<T>(value);
+    const T converted = pixelCast<T>(value);
     std::memcpy(at, &converted, sizeof(T));
 }
 
@@ -395,7 +392,7 @@ ResliceGeometry resliceGeometry(const Image &image, const ResliceOptions &option
     const std::size_t decodedBytes =
         componentCount(image.pixelType()) > 1
             ? 4
-            : (image.pixelType() == PixelType::Float64 ? 8 : 4) * std::min<std::size_t>(4, image.channels());
+            : (image.pixelType() != PixelType::Float32 && bytesPerPixel(image.pixelType()) >= 4 ? 8 : 4) * std::min<std::size_t>(4, image.channels());
     if (planePixels > std::numeric_limits<std::size_t>::max() / decodedBytes / 4)
         throw std::overflow_error(QCoreApplication::translate("Reslice", "Reslice working buffers exceed the addressable size").toStdString());
     const auto planeBytes = planePixels * decodedBytes;
@@ -425,21 +422,9 @@ Image reslice(const Image &image, const ResliceOptions &options, std::stop_token
     const auto geometry = resliceGeometry(image, options);
     detail::checkMemoryBudget(geometry.requiredMemoryBytes, detail::availableMemoryBytes());
     try {
-        switch (image.pixelType()) {
-        case PixelType::UInt8:
-        case PixelType::RGB8:
-        case PixelType::RGBA8:
-            return sampleReslice<std::uint8_t>(image, geometry, options, stop, progress);
-        case PixelType::UInt16:
-            return sampleReslice<std::uint16_t>(image, geometry, options, stop, progress);
-        case PixelType::Int16:
-            return sampleReslice<std::int16_t>(image, geometry, options, stop, progress);
-        case PixelType::Float32:
-            return sampleReslice<float>(image, geometry, options, stop, progress);
-        case PixelType::Float64:
-            return sampleReslice<double>(image, geometry, options, stop, progress);
-        }
-        throw std::invalid_argument(QCoreApplication::translate("Reslice", "Unsupported reslice pixel type").toStdString());
+        return dispatchComponent(image.pixelType(), [&]<typename T> {
+            return sampleReslice<T>(image, geometry, options, stop, progress);
+        });
     } catch (const std::bad_alloc &) {
         throw std::runtime_error(QCoreApplication::translate("Reslice", "Memory allocation failed while reslicing. The source image is unchanged.").toStdString());
     }

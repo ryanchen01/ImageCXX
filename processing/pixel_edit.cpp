@@ -22,14 +22,22 @@ Image editPixels(const Image &input, PixelEdit operation, const std::optional<Ro
     const auto type = input.pixelType();
     const QColor color = QColor::fromRgba(colorValue);
     const bool painting = operation == PixelEdit::Fill || operation == PixelEdit::Draw;
-    double maximum = type == PixelType::UInt16 ? 65535 : type == PixelType::Int16 ? 32767 : 255;
-    double minimum = type == PixelType::Int16 ? -32768 : 0;
+    double minimum = 0, maximum = 0;
+    dispatchComponent(type, [&]<typename T> {
+        minimum = double(std::numeric_limits<T>::lowest());
+        maximum = double(std::numeric_limits<T>::max());
+    });
     if ((operation == PixelEdit::Invert || painting) && (type == PixelType::Float32 || type == PixelType::Float64)) {
         const auto stats = measure(input.slice(z, channel, time), {}, false, stop);
         minimum = stats.minimum;
         maximum = stats.maximum;
         if (painting && !stats.count)
             throw std::runtime_error(QCoreApplication::translate("MainWindow", "Cannot draw without a finite intensity range.").toStdString());
+    }
+    std::byte *invertPlane = nullptr;
+    if (operation == PixelEdit::Invert && (type == PixelType::Int64 || type == PixelType::UInt64)) {
+        const auto offset = output.slice(z, channel, time).data() - output.data();
+        invertPlane = output.mutableData() + offset;
     }
     const double gray = std::lerp(minimum, maximum, qGray(color.rgb()) / 255.0);
     const std::array<double, 3> rgb{double(color.red()), double(color.green()), double(color.blue())};
@@ -58,6 +66,12 @@ Image editPixels(const Image &input, PixelEdit operation, const std::optional<Ro
             if (!line && operation == PixelEdit::Draw && roi && roi->contains(point + QPointF(1, 0))
                 && roi->contains(point - QPointF(1, 0)) && roi->contains(point + QPointF(0, 1))
                 && roi->contains(point - QPointF(0, 1))) continue;
+            if (invertPlane) {
+                // Bitwise inversion preserves all 64 bits for signed and unsigned pixels.
+                auto *pixel = invertPlane + (y * output.width() + x) * sizeof(std::uint64_t);
+                for (auto &byte : std::span(pixel, sizeof(std::uint64_t))) byte = ~byte;
+                continue;
+            }
             const std::array<std::size_t, 5> index{x, y, z, channel, time};
             for (std::size_t component = 0; component < componentCount(type); ++component) {
                 if (type == PixelType::RGBA8 && component == 3) continue;

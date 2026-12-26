@@ -918,6 +918,17 @@ TEST(CsvExport, FormulaPrefixesRemainTextAndOrdinaryFieldsRoundTrip) {
     EXPECT_EQ(detail::spreadsheetCsvCell(QStringLiteral("-2.5")), QStringLiteral("\"-2.5\""));
 }
 
+TEST(PixelEdit, InvertsWideIntegersWithoutRounding) {
+    for (const auto type : {PixelType::Int64, PixelType::UInt64}) {
+        auto image = Image::allocate(type, {2, 1, 2});
+        const std::array<std::uint64_t, 4> values{0, 1, 0x8000000000000001ULL, 1};
+        std::memcpy(image.mutableData(), values.data(), sizeof(values));
+        const auto inverted = editPixels(image, PixelEdit::Invert, {}, 1, 0, 0);
+        const std::array<std::uint64_t, 4> expected{0, 1, ~values[2], ~values[3]};
+        EXPECT_EQ(std::memcmp(inverted.data(), expected.data(), sizeof(expected)), 0);
+    }
+}
+
 TEST(PixelEdit, EditsOnlyTargetPlaneAndSupportsRoiOperationsAndCancellation) {
     auto image = Image::allocate(PixelType::UInt8, {4, 4, 2});
     for (std::size_t z = 0; z < 2; ++z)

@@ -267,7 +267,7 @@ std::shared_ptr<const DecodedSlice> decodeSlice(const Image &image, const SliceK
     result->mode = color ? 1 : key.composite ? 2 : 0;
     result->channels = result->mode == 2 ? int(std::min<std::size_t>(4, image.channels())) : 1;
     const std::size_t components = result->mode == 0 ? 1 : 4;
-    const bool doublePrecision = image.pixelType() == PixelType::Float64;
+    const bool doublePrecision = !color && bytesPerPixel(image.pixelType()) >= 4 && image.pixelType() != PixelType::Float32;
     const auto *base = image.data();
     const bool lazyDouble = doublePrecision && !base;
     const std::size_t bytesPerSample = color ? 1 : lazyDouble ? sizeof(double) : sizeof(float);
@@ -336,7 +336,7 @@ std::shared_ptr<const DecodedSlice> decodeSlice(const Image &image, const SliceK
             return result;
         }
         const auto convertTyped = [&]<typename T>() -> bool {
-            if constexpr (std::is_integral_v<T>) {
+            if constexpr (std::is_integral_v<T> && sizeof(T) <= 2) {
                 T lo = std::numeric_limits<T>::max(), hi = std::numeric_limits<T>::lowest();
                 if (result->mode == 0) {
                     const bool contiguousRow = strideX == sizeof(T);
@@ -429,8 +429,8 @@ std::shared_ptr<const DecodedSlice> decodeSlice(const Image &image, const SliceK
                     for (int c = 0; c < result->channels; ++c) {
                         const auto *srcRow = planes[std::size_t(c)] + y * strideY;
                         for (std::size_t x = 0; x < width; ++x) {
-                            double value;
-                            std::memcpy(&value, srcRow + x * strideX, sizeof(double));
+                            T value;
+                            std::memcpy(&value, srcRow + x * strideX, sizeof(T));
                             if (std::isfinite(value)) {
                                 if (value < lo) lo = value;
                                 if (value > hi) hi = value;
@@ -455,9 +455,9 @@ std::shared_ptr<const DecodedSlice> decodeSlice(const Image &image, const SliceK
                         const auto *srcRow = planes[0] + y * strideY;
                         auto *dstRow = destination + y * width * sizeof(float);
                         for (std::size_t x = 0; x < width; ++x) {
-                            double value;
-                            std::memcpy(&value, srcRow + x * strideX, sizeof(double));
-                            const float encoded = std::isfinite(value) ? float((value - offset) / scale) : zeroEncoded;
+                            T value;
+                            std::memcpy(&value, srcRow + x * strideX, sizeof(T));
+                            const float encoded = std::isfinite(value) ? float((double(value) - offset) / scale) : zeroEncoded;
                             std::memcpy(dstRow + x * sizeof(float), &encoded, sizeof(float));
                         }
                     } else {
@@ -465,9 +465,9 @@ std::shared_ptr<const DecodedSlice> decodeSlice(const Image &image, const SliceK
                         for (std::size_t x = 0; x < width; ++x) {
                             float pixel[4]{zeroEncoded, zeroEncoded, zeroEncoded, zeroEncoded};
                             for (int c = 0; c < result->channels; ++c) {
-                                double value;
-                                std::memcpy(&value, planes[std::size_t(c)] + y * strideY + x * strideX, sizeof(double));
-                                if (std::isfinite(value)) pixel[c] = float((value - offset) / scale);
+                                T value;
+                                std::memcpy(&value, planes[std::size_t(c)] + y * strideY + x * strideX, sizeof(T));
+                                if (std::isfinite(value)) pixel[c] = float((double(value) - offset) / scale);
                             }
                             std::memcpy(dstRow + x * 4 * sizeof(float), pixel, sizeof(pixel));
                         }
@@ -478,15 +478,7 @@ std::shared_ptr<const DecodedSlice> decodeSlice(const Image &image, const SliceK
             finalizeRange();
             return true;
         };
-        bool finished = false;
-        switch (image.pixelType()) {
-        case PixelType::UInt8: finished = convertTyped.template operator()<std::uint8_t>(); break;
-        case PixelType::UInt16: finished = convertTyped.template operator()<std::uint16_t>(); break;
-        case PixelType::Int16: finished = convertTyped.template operator()<std::int16_t>(); break;
-        case PixelType::Float32: finished = convertTyped.template operator()<float>(); break;
-        case PixelType::Float64: finished = convertTyped.template operator()<double>(); break;
-        default: break;
-        }
+        const bool finished = dispatchComponent(image.pixelType(), convertTyped);
         return finished ? result : nullptr;
     }
 

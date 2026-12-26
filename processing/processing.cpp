@@ -126,7 +126,7 @@ Image runVolume(const Image &source, std::size_t volume, const ProcessingOptions
         lower = std::max(lower, static_cast<double>(std::numeric_limits<T>::lowest()));
         upper = std::min(upper, static_cast<double>(std::numeric_limits<T>::max()));
         filter->SetInput(input);
-        filter->SetLowerThreshold(static_cast<T>(lower)); filter->SetUpperThreshold(static_cast<T>(upper));
+        filter->SetLowerThreshold(pixelCast<T>(lower)); filter->SetUpperThreshold(pixelCast<T>(upper));
         filter->SetInsideValue(255); filter->SetOutsideValue(0);
         return collect.template operator()<Filter>(filter, PixelType::UInt8);
     }
@@ -196,14 +196,9 @@ Image runVolume(const Image &source, std::size_t volume, const ProcessingOptions
 template <unsigned int Dimension>
 Image dispatchVolume(const Image &source, std::size_t volume, const ProcessingOptions &options,
                      std::stop_token stop, const Progress &progress) {
-    switch (source.pixelType()) {
-    case PixelType::UInt8: return runVolume<std::uint8_t, Dimension>(source, volume, options, stop, progress);
-    case PixelType::UInt16: return runVolume<std::uint16_t, Dimension>(source, volume, options, stop, progress);
-    case PixelType::Int16: return runVolume<std::int16_t, Dimension>(source, volume, options, stop, progress);
-    case PixelType::Float32: return runVolume<float, Dimension>(source, volume, options, stop, progress);
-    case PixelType::Float64: return runVolume<double, Dimension>(source, volume, options, stop, progress);
-    default: throw std::invalid_argument(QCoreApplication::translate("Processing", "Processing requires a scalar image; split color components first").toStdString());
-    }
+    return dispatchComponent(source.pixelType(), [&]<typename T> {
+        return runVolume<T, Dimension>(source, volume, options, stop, progress);
+    });
 }
 
 } // namespace

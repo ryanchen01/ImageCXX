@@ -2940,8 +2940,33 @@ Bounds start at the image&apos;s minimum and maximum finite raw values and are r
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="mainwindow.cpp" line="2005"/>
-        <source>8-bit</source>
+        <location filename="ui/dialogs.cpp" line="427"/>
+        <source>8-bit Signed</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location filename="ui/dialogs.cpp" line="428"/>
+        <source>8-bit Unsigned</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location filename="ui/dialogs.cpp" line="431"/>
+        <source>32-bit Signed</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location filename="ui/dialogs.cpp" line="432"/>
+        <source>32-bit Unsigned</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location filename="ui/dialogs.cpp" line="433"/>
+        <source>64-bit Signed</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location filename="ui/dialogs.cpp" line="434"/>
+        <source>64-bit Unsigned</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

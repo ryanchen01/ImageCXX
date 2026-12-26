@@ -881,7 +881,8 @@ TEST(Viewer, ConvertsContiguousMappedAndStridedSlicesAcrossPixelTypes)
 {
     QTemporaryDir directory;
     ASSERT_TRUE(directory.isValid());
-    for (const auto type : {PixelType::UInt8, PixelType::UInt16, PixelType::Int16,
+    for (const auto type : {PixelType::UInt8, PixelType::Int8, PixelType::UInt16, PixelType::Int16,
+                            PixelType::Int32, PixelType::UInt32, PixelType::Int64, PixelType::UInt64,
                             PixelType::Float32, PixelType::Float64, PixelType::RGB8, PixelType::RGBA8}) {
         SCOPED_TRACE(pixelTypeName(type).toStdString());
         auto image = Image::allocate(type, {5, 4, 2, 3, 2});
@@ -891,7 +892,9 @@ TEST(Viewer, ConvertsContiguousMappedAndStridedSlicesAcrossPixelTypes)
                     const std::array<std::size_t, 5> index{x, y, z, c, t};
                     const double value = double(x + 5 * y + 20 * z + 40 * c + 120 * t);
                     for (std::size_t component = 0; component < componentCount(type); ++component)
-                        image.setValue(index, type == PixelType::Int16 ? value - 128
+                        image.setValue(index, type == PixelType::Int8 || type == PixelType::Int16 ? value - 128
+                            : type == PixelType::Int32 || type == PixelType::Int64 ? value - 1e9
+                            : type == PixelType::UInt32 || type == PixelType::UInt64 ? value + 3e9
                             : type == PixelType::Float32 ? value * .125 - 16
                             : type == PixelType::Float64 ? 1e12 + value * .125
                             : component == 3 ? 255 : value + component, component);

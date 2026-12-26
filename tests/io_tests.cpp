@@ -21,6 +21,7 @@
 #include <tiffio.h>
 #include <dcmtk/dcmdata/dctk.h>
 #include <dcmtk/dcmdata/dcrleerg.h>
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -334,6 +335,50 @@ TEST(ImageIo, RawRoundTripMapsAndPreservesSidecarMetadata)
     EXPECT_EQ(loaded.storageKind(), "Memory mapped");
     EXPECT_EQ(loaded.metadata().intensityScale, 2);
     EXPECT_EQ(loaded.metadata().direction, original.metadata().direction);
+}
+
+TEST(ImageIo, RawIntegerImportsPreserveFullWidthSamples)
+{
+    QTemporaryDir directory;
+    const auto check = [&]<typename T>(PixelType type, const QString &name) {
+        SCOPED_TRACE(name.toStdString());
+        EXPECT_EQ(pixelTypeName(type), name);
+        const T high = std::numeric_limits<T>::max();
+        const std::array<T, 4> values{std::numeric_limits<T>::lowest(), T(1), T(high - 1), high};
+        QByteArray bytes(reinterpret_cast<const char *>(values.data()), sizeof(values));
+        for (qsizetype i = 0; i < bytes.size(); i += sizeof(T))
+            std::reverse(bytes.begin() + i, bytes.begin() + i + sizeof(T));
+        QFile file(directory.filePath(name + ".bin"));
+        ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+        ASSERT_EQ(file.write(bytes), bytes.size());
+        file.close();
+
+        RawImportOptions options;
+        options.pixelType = type;
+        options.shape = {2, 2};
+        options.byteOrder = std::endian::native == std::endian::little ? ByteOrder::BigEndian : ByteOrder::LittleEndian;
+        const auto image = readImage(file.fileName(), options);
+        ASSERT_EQ(image.byteCount(), sizeof(values));
+        EXPECT_EQ(std::memcmp(image.data(), values.data(), sizeof(values)), 0);
+        EXPECT_EQ(image.sample(0, 0), double(values.front()));
+        EXPECT_EQ(image.sample(1, 1), double(high));
+        for (const auto *suffix : {".raw", ".tif"}) {
+            const auto path = directory.filePath(name + suffix);
+            writeImageWithMetadata(image, path);
+            const auto loaded = readImage(path);
+            ASSERT_EQ(loaded.pixelType(), type);
+            ASSERT_EQ(loaded.byteCount(), sizeof(values));
+            EXPECT_EQ(std::memcmp(loaded.data(), values.data(), sizeof(values)), 0);
+        }
+        auto edited = image.clone();
+        edited.setValue(std::array<std::size_t, 2>{0, 0}, double(high));
+        EXPECT_EQ(std::memcmp(edited.data(), &high, sizeof(T)), 0);
+    };
+    check.template operator()<std::int8_t>(PixelType::Int8, "int8");
+    check.template operator()<std::int32_t>(PixelType::Int32, "int32");
+    check.template operator()<std::uint32_t>(PixelType::UInt32, "uint32");
+    check.template operator()<std::int64_t>(PixelType::Int64, "int64");
+    check.template operator()<std::uint64_t>(PixelType::UInt64, "uint64");
 }
 
 TEST(ImageIo, RawImportSwapsEndianSkipsHeaderAndRejectsTruncation)

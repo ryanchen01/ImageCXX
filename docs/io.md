@@ -10,7 +10,9 @@ The adapters return project-owned `Image` buffers. Reads and writes accept cance
 | ITK MHA/MHD, NRRD/NHDR | All model types supported by the corresponding ITK codec | Spatial geometry and ImageCXX metadata | Decoded RAM |
 | ITK NIfTI, compressed NIfTI | Supported scalar and RGB(A) types | Stored samples and type, standard intensity slope/intercept, spatial geometry and conventional T/C axis order; an ImageCXX comment extension retains full metadata | Decoded RAM |
 | DCMTK DICOM | UInt8, UInt16, Int16 grayscale; RGB8 | Patient geometry, rescale slope/intercept, textual tags and nested sequences; UTF-8 conversion | Decoded RAM |
-| Raw binary | All model types, X-fastest | Explicit import options or adjacent `.json` sidecar; byte order and header offset supported | Read-only mapping when native byte order permits; RAM otherwise |
+| Raw binary | Signed and unsigned 8/16/32/64-bit integers, Float32, Float64, RGB8, RGBA8, X-fastest | Explicit import options or adjacent `.json` sidecar; byte order and header offset supported | Read-only mapping when native byte order permits; RAM otherwise |
+
+Raw import and export preserve all 64 integer bits. Display, measurements and operations that convert samples to double can round integers beyond ±2⁵³.
 
 ## Importing folders and raw files
 

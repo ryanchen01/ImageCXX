@@ -278,7 +278,12 @@ Image readImage(const QString &path, const std::optional<RawImportOptions> &raw,
         PixelType type;
         if (samples == 1 && format == SAMPLEFORMAT_UINT && bits == 8) type = PixelType::UInt8;
         else if (samples == 1 && format == SAMPLEFORMAT_UINT && bits == 16) type = PixelType::UInt16;
+        else if (samples == 1 && format == SAMPLEFORMAT_INT && bits == 8) type = PixelType::Int8;
         else if (samples == 1 && format == SAMPLEFORMAT_INT && bits == 16) type = PixelType::Int16;
+        else if (samples == 1 && format == SAMPLEFORMAT_INT && bits == 32) type = PixelType::Int32;
+        else if (samples == 1 && format == SAMPLEFORMAT_UINT && bits == 32) type = PixelType::UInt32;
+        else if (samples == 1 && format == SAMPLEFORMAT_INT && bits == 64) type = PixelType::Int64;
+        else if (samples == 1 && format == SAMPLEFORMAT_UINT && bits == 64) type = PixelType::UInt64;
         else if (samples == 1 && format == SAMPLEFORMAT_IEEEFP && bits == 32) type = PixelType::Float32;
         else if (samples == 1 && format == SAMPLEFORMAT_IEEEFP && bits == 64) type = PixelType::Float64;
         else if (bits == 8 && format == SAMPLEFORMAT_UINT && samples == 3 && photometric == PHOTOMETRIC_RGB) type = PixelType::RGB8;
@@ -567,8 +572,9 @@ void writeImage(const Image &input, const QString &path, std::stop_token stop, I
         if (image.width() > UINT32_MAX || image.height() > UINT32_MAX) throw std::runtime_error(QCoreApplication::translate("ImageIo", "TIFF dimensions exceed format limits").toStdString());
         const auto samples = static_cast<uint16_t>(componentCount(image.pixelType()));
         const auto bits = static_cast<uint16_t>(8 * bytesPerPixel(image.pixelType()) / samples);
-        const uint16_t format = image.pixelType() == PixelType::Int16 ? SAMPLEFORMAT_INT :
-            (image.pixelType() == PixelType::Float32 || image.pixelType() == PixelType::Float64) ? SAMPLEFORMAT_IEEEFP : SAMPLEFORMAT_UINT;
+        const uint16_t format = dispatchComponent(image.pixelType(), []<typename T> {
+            return std::is_floating_point_v<T> ? SAMPLEFORMAT_IEEEFP : std::is_signed_v<T> ? SAMPLEFORMAT_INT : SAMPLEFORMAT_UINT;
+        });
         const auto description = QByteArray("ImageCXX\n") + QJsonDocument(detail::imageDescription(image)).toJson(QJsonDocument::Compact);
         const auto rowBytes = image.width() * bytesPerPixel(image.pixelType());
         const auto pages = image.pixelCount() / (image.width() * image.height());

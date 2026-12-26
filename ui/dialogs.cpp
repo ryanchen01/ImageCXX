@@ -369,14 +369,7 @@ std::optional<ProjectionOptions> showProjectionDialog(QWidget *parent, const Ima
                         }
                 }
             };
-            switch (input.pixelType()) {
-            case PixelType::UInt8: case PixelType::RGB8: case PixelType::RGBA8:
-                scanTyped.template operator()<std::uint8_t>(); break;
-            case PixelType::UInt16: scanTyped.template operator()<std::uint16_t>(); break;
-            case PixelType::Int16: scanTyped.template operator()<std::int16_t>(); break;
-            case PixelType::Float32: scanTyped.template operator()<float>(); break;
-            case PixelType::Float64: scanTyped.template operator()<double>(); break;
-            }
+            dispatchComponent(input.pixelType(), scanTyped);
         } else {
             std::size_t rows = 0;
             const auto totalRows = input.height() * input.depth() * input.channels() * input.frames();
@@ -431,12 +424,19 @@ std::optional<RawImportOptions> showRawImportDialog(QWidget *parent, const QStri
     auto *layout = new QFormLayout(&dialog);
     auto *type = new QComboBox(&dialog);
     type->setObjectName("rawPixelType");
-    const std::array types{PixelType::UInt8, PixelType::Int16, PixelType::UInt16,
-                           PixelType::Float32, PixelType::Float64, PixelType::RGB8, PixelType::RGBA8};
-    const QStringList labels{MainWindow::tr("8-bit"), MainWindow::tr("16-bit Signed"), MainWindow::tr("16-bit Unsigned"),
-                             MainWindow::tr("32-bit Real"), MainWindow::tr("64-bit Real"), MainWindow::tr("24-bit RGB"), MainWindow::tr("32-bit RGBA")};
-    for (std::size_t i = 0; i < types.size(); ++i) type->addItem(labels[int(i)], pixelTypeName(types[i]));
-    type->setCurrentIndex(2);
+    type->addItem(MainWindow::tr("8-bit Signed"), pixelTypeName(PixelType::Int8));
+    type->addItem(MainWindow::tr("8-bit Unsigned"), pixelTypeName(PixelType::UInt8));
+    type->addItem(MainWindow::tr("16-bit Signed"), pixelTypeName(PixelType::Int16));
+    type->addItem(MainWindow::tr("16-bit Unsigned"), pixelTypeName(PixelType::UInt16));
+    type->addItem(MainWindow::tr("32-bit Signed"), pixelTypeName(PixelType::Int32));
+    type->addItem(MainWindow::tr("32-bit Unsigned"), pixelTypeName(PixelType::UInt32));
+    type->addItem(MainWindow::tr("64-bit Signed"), pixelTypeName(PixelType::Int64));
+    type->addItem(MainWindow::tr("64-bit Unsigned"), pixelTypeName(PixelType::UInt64));
+    type->addItem(MainWindow::tr("32-bit Real"), pixelTypeName(PixelType::Float32));
+    type->addItem(MainWindow::tr("64-bit Real"), pixelTypeName(PixelType::Float64));
+    type->addItem(MainWindow::tr("24-bit RGB"), pixelTypeName(PixelType::RGB8));
+    type->addItem(MainWindow::tr("32-bit RGBA"), pixelTypeName(PixelType::RGBA8));
+    type->setCurrentIndex(type->findData(pixelTypeName(RawImportOptions{}.pixelType)));
     layout->addRow(MainWindow::tr("Image type"), type);
     const QStringList dimensionNames{"rawWidth", "rawHeight", "rawImages"};
     const QStringList dimensionLabels{MainWindow::tr("Width"), MainWindow::tr("Height"), MainWindow::tr("Number of images")};

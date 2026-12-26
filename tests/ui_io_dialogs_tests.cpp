@@ -562,6 +562,8 @@ TEST(Desktop, DroppedRawStackPromptsAndKeepsInvalidLayoutEditable)
         auto *endian = dialog->findChild<QComboBox *>("rawByteOrder");
         auto *error = dialog->findChild<QLabel *>("rawImportError");
         auto *buttons = dialog->findChild<QDialogButtonBox *>();
+        for (const auto *name : {"int8", "int32", "uint32", "int64", "uint64"})
+            EXPECT_GE(type->findData(name), 0) << name;
         type->setCurrentIndex(type->findData("uint16"));
         width->setValue(5); height->setValue(2); count->setValue(9999);
         offset->setText("2"); endian->setCurrentIndex(2);

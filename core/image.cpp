@@ -64,34 +64,10 @@ std::size_t checkedProduct(std::span<const std::size_t> values, std::size_t init
     return initial;
 }
 
-template <typename T> double readNumber(const std::byte *source) {
-    T value;
-    std::memcpy(&value, source, sizeof(T));
-    return static_cast<double>(value);
-}
-
-template <typename T> void writeNumber(std::byte *destination, double value) {
-    if constexpr (std::is_integral_v<T>) {
-        value = std::isnan(value) ? 0.0 : std::clamp(value,
-            static_cast<double>(std::numeric_limits<T>::lowest()),
-            static_cast<double>(std::numeric_limits<T>::max()));
-        value = std::round(value);
-    }
-    const auto converted = static_cast<T>(value);
-    std::memcpy(destination, &converted, sizeof(T));
-}
-
 } // namespace
 
 std::size_t bytesPerPixel(PixelType type) {
-    switch (type) {
-    case PixelType::UInt8: return 1;
-    case PixelType::UInt16: case PixelType::Int16: return 2;
-    case PixelType::Float32: case PixelType::RGBA8: return 4;
-    case PixelType::Float64: return 8;
-    case PixelType::RGB8: return 3;
-    }
-    throw std::invalid_argument(QCoreApplication::translate("Image", "Unknown pixel type").toStdString());
+    return componentCount(type) * dispatchComponent(type, []<typename T> { return sizeof(T); });
 }
 
 QString pixelTypeName(PixelType type) {
@@ -99,6 +75,11 @@ QString pixelTypeName(PixelType type) {
     case PixelType::UInt8: return QStringLiteral("uint8");
     case PixelType::UInt16: return QStringLiteral("uint16");
     case PixelType::Int16: return QStringLiteral("int16");
+    case PixelType::Int8: return QStringLiteral("int8");
+    case PixelType::Int32: return QStringLiteral("int32");
+    case PixelType::UInt32: return QStringLiteral("uint32");
+    case PixelType::Int64: return QStringLiteral("int64");
+    case PixelType::UInt64: return QStringLiteral("uint64");
     case PixelType::Float32: return QStringLiteral("float32");
     case PixelType::Float64: return QStringLiteral("float64");
     case PixelType::RGB8: return QStringLiteral("rgb8");
@@ -109,6 +90,7 @@ QString pixelTypeName(PixelType type) {
 
 PixelType pixelTypeFromName(const QString &name) {
     for (auto type : {PixelType::UInt8, PixelType::UInt16, PixelType::Int16,
+                      PixelType::Int8, PixelType::Int32, PixelType::UInt32, PixelType::Int64, PixelType::UInt64,
                       PixelType::Float32, PixelType::Float64, PixelType::RGB8, PixelType::RGBA8})
         if (pixelTypeName(type).compare(name, Qt::CaseInsensitive) == 0) return type;
     throw std::invalid_argument(QCoreApplication::translate("Image", "Unsupported pixel type: %1").arg(name).toStdString());
@@ -223,14 +205,11 @@ double Image::value(std::span<const std::size_t> index, std::size_t component) c
     const auto offset = byteOffset(index) + (componentCount(type_) > 1 ? component : 0);
     std::byte bytes[8];
     storage_->read(offset, std::span(bytes, bytesPerPixel(type_) / componentCount(type_)));
-    switch (type_) {
-    case PixelType::UInt8: case PixelType::RGB8: case PixelType::RGBA8: return readNumber<std::uint8_t>(bytes);
-    case PixelType::UInt16: return readNumber<std::uint16_t>(bytes);
-    case PixelType::Int16: return readNumber<std::int16_t>(bytes);
-    case PixelType::Float32: return readNumber<float>(bytes);
-    case PixelType::Float64: return readNumber<double>(bytes);
-    }
-    throw std::invalid_argument(QCoreApplication::translate("Image", "Unknown pixel type").toStdString());
+    return dispatchComponent(type_, [&]<typename T> {
+        T value;
+        std::memcpy(&value, bytes, sizeof(T));
+        return static_cast<double>(value);
+    });
 }
 
 void Image::setValue(std::span<const std::size_t> index, double number, std::size_t component) {
@@ -239,13 +218,10 @@ void Image::setValue(std::span<const std::size_t> index, double number, std::siz
     (void)byteOffset(index);
     auto *buffer = mutableData();
     auto *destination = buffer + byteOffset(index) + (componentCount(type_) > 1 ? component : 0);
-    switch (type_) {
-    case PixelType::UInt8: case PixelType::RGB8: case PixelType::RGBA8: writeNumber<std::uint8_t>(destination, number); break;
-    case PixelType::UInt16: writeNumber<std::uint16_t>(destination, number); break;
-    case PixelType::Int16: writeNumber<std::int16_t>(destination, number); break;
-    case PixelType::Float32: writeNumber<float>(destination, number); break;
-    case PixelType::Float64: writeNumber<double>(destination, number); break;
-    }
+    dispatchComponent(type_, [&]<typename T> {
+        const T converted = pixelCast<T>(number);
+        std::memcpy(destination, &converted, sizeof(T));
+    });
 }
 
 double Image::sample(std::size_t x, std::size_t y, std::size_t z, std::size_t channel,
