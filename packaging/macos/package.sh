@@ -53,6 +53,7 @@ mkdir -p "$app/Contents/Resources/licenses"
 cp LICENSE "$app/Contents/Resources/licenses/ImageCXX.txt"
 python3 - "$app" "$identity" "$keychain" <<'PY'
 import os, pathlib, subprocess, sys
+from concurrent.futures import ThreadPoolExecutor
 app, identity, keychain = sys.argv[1:]
 # QML can pull in QtSql; external database drivers require vendor SDKs we do not use.
 for driver in (pathlib.Path(app) / "Contents/PlugIns/sqldrivers").glob("*.dylib"):
@@ -60,6 +61,7 @@ for driver in (pathlib.Path(app) / "Contents/PlugIns/sqldrivers").glob("*.dylib"
         driver.unlink()
 magic = {bytes.fromhex(value) for value in ("feedface", "cefaedfe", "feedfacf", "cffaedfe", "cafebabe", "bebafeca", "cafebabf", "bfbafeca")}
 dependency_commands = {"LC_LOAD_DYLIB", "LC_LOAD_WEAK_DYLIB", "LC_REEXPORT_DYLIB", "LC_LOAD_UPWARD_DYLIB", "LC_LAZY_LOAD_DYLIB"}
+binaries, bundles = [], {}
 for folder, dirs, files in os.walk(app, topdown=False):
     for name in files:
         path = pathlib.Path(folder) / name
@@ -82,11 +84,19 @@ for folder, dirs, files in os.walk(app, topdown=False):
                     library = value.rsplit(" (offset ", 1)[0]
                     if library.startswith("/") and not library.startswith(("/System/Library/", "/usr/lib/", "/Library/Apple/System/Library/")):
                         raise RuntimeError(f"Unbundled dependency in {path}: {library}")
-            subprocess.run(["codesign", "--force", "--sign", identity, "--keychain", keychain,
-                "--options", "runtime", "--timestamp", "--preserve-metadata=entitlements", str(path)], check=True)
+            binaries.append(str(path))
     if folder != app and folder.endswith((".app", ".xpc", ".framework", ".bundle")):
-        subprocess.run(["codesign", "--force", "--sign", identity, "--keychain", keychain,
-            "--options", "runtime", "--timestamp", "--preserve-metadata=entitlements", folder], check=True)
+        bundles.setdefault(folder.count(os.sep), []).append(folder)
+
+# Sign independent Mach-O files concurrently, then seal bundles inside out.
+sign = ["codesign", "--force", "--sign", identity, "--keychain", keychain,
+        "--options", "runtime", "--timestamp", "--preserve-metadata=entitlements"]
+with ThreadPoolExecutor(max_workers=4) as pool:
+    batches = [binaries] + [bundles[depth] for depth in sorted(bundles, reverse=True)]
+    for batch in batches:
+        pending = [pool.submit(subprocess.run, [*sign, path], check=True) for path in batch]
+        for job in pending:
+            job.result()
 PY
 codesign --force --sign "$identity" --keychain "$keychain" --options runtime --timestamp \
     --entitlements packaging/macos/entitlements.plist "$app"

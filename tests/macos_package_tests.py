@@ -59,6 +59,26 @@ class MacosPackageTests(unittest.TestCase):
                 self.assertEqual(sign.call_args.args[0][-1], str(binary))
                 self.assertTrue(sign.call_args.kwargs["check"])
 
+    def test_signs_nested_bundles_inside_out_and_stops_on_failure(self):
+        with tempfile.TemporaryDirectory() as folder:
+            app = pathlib.Path(folder) / "ImageCXX.app"
+            framework = app / "Contents/Frameworks/Example.framework"
+            helper = framework / "Versions/A/Helper.xpc"
+            helper.mkdir(parents=True)
+            binary = helper / "helper"
+            binary.write_bytes(bytes.fromhex("cffaedfe"))
+            with patch.object(sys, "argv", ["audit", str(app), "identity", "keychain"]), \
+                    patch.object(subprocess, "check_output", return_value=""), \
+                    patch.object(subprocess, "run") as sign:
+                exec(compile(AUDIT, "<macos-package-audit>", "exec"), {})
+                self.assertEqual([call.args[0][-1] for call in sign.call_args_list],
+                                 list(map(str, [binary, helper, framework])))
+                sign.reset_mock()
+                sign.side_effect = subprocess.CalledProcessError(1, "codesign")
+                with self.assertRaises(subprocess.CalledProcessError):
+                    exec(compile(AUDIT, "<macos-package-audit>", "exec"), {})
+                sign.assert_called_once()
+
     def test_absolute_self_id_with_bundled_and_system_dependencies(self):
         self.run_audit([
             ("LC_ID_DYLIB", None),

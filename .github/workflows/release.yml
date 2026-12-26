@@ -40,7 +40,7 @@ jobs:
     env:
       VCPKG_ROOT: ${{ github.workspace }}/build/vcpkg
       VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/build/vcpkg-cache
-      VCPKG_MAX_CONCURRENCY: 2
+      VCPKG_MAX_CONCURRENCY: ${{ matrix.os == 'macos-26' && '3' || '4' }}
       CMAKE_BUILD_PARALLEL_LEVEL: ${{ matrix.os == 'macos-26' && '3' || '4' }}
       SCCACHE_GHA_ENABLED: 'true'
       QT_QPA_PLATFORM: offscreen
@@ -78,20 +78,12 @@ jobs:
           # Avoid building Python 3.15 dependencies from source.
           python-version: '3.14'
           cache: pip
-          # Installer versions are pinned in these workflows.
-          cache-dependency-path: |
-            .github/workflows/build.yml
-            .github/workflows/release.yml
+          cache-dependency-path: .github/actions/setup-qt/action.yml
 
-      - name: Install official Qt binaries
-        uses: jurplel/install-qt-action@a9c63c7c123f3069cff414e7e482d95dfa9d8125 # v4.4.1
+      - uses: ./.github/actions/setup-qt
         with:
-          version: '6.12.0'
-          setup-python: false
-          aqtsource: 'git+https://github.com/miurahr/aqtinstall.git@7e5a5c3d95cf962cfc2f36c86ffa0d2c07f1a0d4'
           arch: ${{ matrix.qt-arch }}
-          modules: 'qtshadertools qtgraphs qtimageformats qtquick3d qtquicktimeline'
-          cache: true
+          linux-packages: libfuse2t64 desktop-file-utils patchelf zsync
 
       - name: Install Windows installer tools
         if: runner.os == 'Windows'
@@ -195,7 +187,7 @@ jobs:
         run: echo "$GITHUB_WORKSPACE/build/release-vcpkg/vcpkg_installed/${{ matrix.triplet }}/bin" >> "$GITHUB_PATH"
 
       - name: Run tests
-        run: ctest --preset release-vcpkg --timeout 120
+        run: ctest --preset release-vcpkg --parallel "${{ env.CMAKE_BUILD_PARALLEL_LEVEL }}" --timeout 120
 
       - name: Test macOS packaging audit
         if: runner.os == 'macOS'
@@ -226,12 +218,6 @@ jobs:
           APPSTORE_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
         run: bash packaging/macos/package.sh '${{ steps.version.outputs.version }}'
-
-      - name: Install AppImage packaging runtime
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libfuse2t64 desktop-file-utils patchelf zsync
 
       - name: Package Linux AppImage
         if: runner.os == 'Linux'

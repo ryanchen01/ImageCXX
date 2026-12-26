@@ -4,6 +4,9 @@ on:
   push:
     branches: ['master']
   pull_request:
+  # Caches expire after seven idle days. Refresh on master between development bursts.
+  schedule:
+    - cron: '23 3 * * 1,4'
   workflow_dispatch:
 
 permissions:
@@ -11,7 +14,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
 
 jobs:
   desktop:
@@ -35,7 +38,7 @@ jobs:
     env:
       VCPKG_ROOT: ${{ github.workspace }}/build/vcpkg
       VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/build/vcpkg-cache
-      VCPKG_MAX_CONCURRENCY: 2
+      VCPKG_MAX_CONCURRENCY: ${{ matrix.os == 'macos-26' && '3' || '4' }}
       CMAKE_BUILD_PARALLEL_LEVEL: ${{ matrix.os == 'macos-26' && '3' || '4' }}
       SCCACHE_GHA_ENABLED: 'true'
       QT_QPA_PLATFORM: offscreen
@@ -61,22 +64,12 @@ jobs:
           # Avoid building Python 3.15 dependencies from source.
           python-version: '3.14'
           cache: pip
-          # Installer versions are pinned in these workflows.
-          cache-dependency-path: |
-            .github/workflows/build.yml
-            .github/workflows/release.yml
+          cache-dependency-path: .github/actions/setup-qt/action.yml
 
-      - name: Install official Qt binaries
-        uses: jurplel/install-qt-action@a9c63c7c123f3069cff414e7e482d95dfa9d8125 # v4.4.1
+      - uses: ./.github/actions/setup-qt
         with:
-          version: '6.12.0'
-          setup-python: false
-          # Pin upstream support for Qt 6.11+ Windows repository layouts.
-          aqtsource: 'git+https://github.com/miurahr/aqtinstall.git@7e5a5c3d95cf962cfc2f36c86ffa0d2c07f1a0d4'
           arch: ${{ matrix.qt-arch }}
-          # SVG and Declarative are included in the base desktop SDK.
-          modules: 'qtshadertools qtgraphs qtimageformats qtquick3d qtquicktimeline'
-          cache: true
+          linux-packages: xvfb xauth libegl1 libgl1-mesa-dri libxcb-xkb1
 
       - name: Check out pinned vcpkg
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -143,7 +136,7 @@ jobs:
         run: echo "$GITHUB_WORKSPACE/build/release-vcpkg/vcpkg_installed/${{ matrix.triplet }}/bin" >> "$GITHUB_PATH"
 
       - name: Run tests
-        run: ctest --preset release-vcpkg --timeout 120
+        run: ctest --preset release-vcpkg --parallel "${{ env.CMAKE_BUILD_PARALLEL_LEVEL }}" --timeout 120
 
       - name: Test macOS packaging audit
         if: runner.os == 'macOS'
@@ -155,12 +148,6 @@ jobs:
       - name: Test Linux desktop integration
         if: runner.os == 'Linux'
         run: python3 tests/linux_desktop_tests.py
-
-      - name: Install Linux graphics test runtime
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb xauth libegl1 libgl1-mesa-dri libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-xinerama0 libxcb-xkb1 libxkbcommon-x11-0
 
       - name: Run graphics and plot tests on Linux
         if: runner.os == 'Linux'
