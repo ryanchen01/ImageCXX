@@ -69,6 +69,7 @@ const handoff = existing.calls.find(call => call[0] === 'execute' && call[1].end
 assert.equal(handoff[1], 'C:/Users/Test User/图像/ImageCXX/ImageCXXMaintenanceTool.exe');
 assert.equal(handoff[2], '--start-updater');
 assert.equal(handoff[3], '--set-temp-repository');
+assert.deepEqual(handoff.slice(5), ['--cache-path', 'C:/Users/Test User/AppData/Local/cache/ImageCXX-updater']);
 assert(!existing.calls.some(call => call[0] === 'execute' && call[1].endsWith('reg.exe')));
 assert(existing.calls.some(call => call[0] === 'cancel'));
 assert(existing.calls.some(call => call[0] === 'clickButton' && call[1] === 3 && call[2] === 0));

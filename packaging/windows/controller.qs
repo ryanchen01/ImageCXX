@@ -1,6 +1,7 @@
 var repository = "";
 var repositoryUrl = "";
 var existing = "";
+var updaterCache = "";
 
 function cleanup() {
     if (!repository) return;
@@ -19,7 +20,9 @@ function Controller() {
     var temporary = installer.environmentVariable("TEMP");
     var local = installer.environmentVariable("LOCALAPPDATA");
     if (!temporary || !local) throw new Error("Cannot determine the current user's application and temporary directories.");
-    installer.setValue("TargetDir", local.replace(/\\/g, "/") + "/Programs/ImageCXX");
+    local = local.replace(/\\/g, "/");
+    installer.setValue("TargetDir", local + "/Programs/ImageCXX");
+    updaterCache = local + "/cache/ImageCXX-updater";
     repository = temporary.replace(/\\/g, "/") + "/ImageCXX-" + installer.value("ProductVersion") + "-" + Date.now();
     if (!installer.performOperation("Mkdir", [repository])
         || !installer.performOperation("Copy", [":/imagecxx/repository.7z", repository + "/repository.7z"])
@@ -48,9 +51,9 @@ Controller.prototype.IntroductionPageCallback = function() {
     if (!installer.isInstaller() || !existing) return;
     var target = existing;
     existing = "";
-    // The installed maintenance tool owns the operation log and IFW's rollback logic.
+    // Setup holds the default QtIFW cache lock while it waits for the maintenance tool.
     var result = installer.execute(target + "/ImageCXXMaintenanceTool.exe",
-        ["--start-updater", "--set-temp-repository", repositoryUrl]);
+        ["--start-updater", "--set-temp-repository", repositoryUrl, "--cache-path", updaterCache]);
     cleanup();
     if (!result || result[1] !== 0)
         QMessageBox.warning("ImageCXXUpdateFailed", "ImageCXX", "The update did not complete. Your existing installation has been retained.");

@@ -85,7 +85,17 @@ Set-Content "$target/user-file.txt" 'Preserved user file'
 New-ItemProperty HKCU:/Software/ImageCXX -Name UpgradeTest -Value 'preserved' -Force | Out-Null
 try {
     $repository = ([Uri]"$root/build/installer/repository/").AbsoluteUri
-    & $maintenance --set-temp-repository $repository --accept-licenses --default-answer --confirm-command update | Out-Host
+    # Simulate Setup holding QtIFW's default cache lock (UUID derived from the product name).
+    $defaultCache = "$env:LOCALAPPDATA/cache/qt-installer-framework/82a93969-a277-34a9-93cf-63c56d6853f0"
+    $updaterCache = "$env:LOCALAPPDATA/cache/ImageCXX-updater"
+    New-Item -ItemType Directory -Force $defaultCache | Out-Null
+    $lock = [IO.FileStream]::new("$defaultCache/cache.lock", [IO.FileMode]::CreateNew,
+        [IO.FileAccess]::ReadWrite, [IO.FileShare]::None, 4096, [IO.FileOptions]::DeleteOnClose)
+    try {
+        & $maintenance --set-temp-repository $repository --cache-path $updaterCache --accept-licenses --default-answer --confirm-command update | Out-Host
+    } finally {
+        $lock.Dispose()
+    }
     if (Test-Path "$target/obsolete.txt") { throw 'The upgrade left obsolete package files behind' }
     if ((Get-Content "$target/user-file.txt") -ne 'Preserved user file') { throw 'The upgrade removed user data' }
     if ((Get-ItemProperty HKCU:/Software/ImageCXX).UpgradeTest -ne 'preserved') { throw 'The upgrade removed settings' }
@@ -171,6 +181,10 @@ try {
         throw 'The bootstrapper did not invoke ImageCXXMaintenanceTool.exe for an existing installation'
     }
     $handoffArgs = @(Get-Content "$handoffTarget/handoff-args.txt")
+    $cacheIndex = [Array]::IndexOf($handoffArgs, '--cache-path')
+    if ($cacheIndex -lt 0 -or $handoffArgs[$cacheIndex + 1] -ne $updaterCache.Replace('\', '/')) {
+        throw 'The bootstrapper did not give the maintenance tool its own metadata cache'
+    }
     $repoIndex = [Array]::IndexOf($handoffArgs, '--set-temp-repository')
     if ($handoffArgs -notcontains '--start-updater' -or $repoIndex -lt 0 -or ($repoIndex + 1) -ge $handoffArgs.Count -or $handoffArgs[$repoIndex + 1] -notlike 'file:///*') {
         throw "Unexpected maintenance tool handoff arguments: $($handoffArgs -join ' ')"
