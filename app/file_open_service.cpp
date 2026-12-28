@@ -97,11 +97,20 @@ bool FileOpenService::start(const QStringList &paths, const QString &activationT
 #elif defined(Q_OS_MACOS)
         yieldActivationToRunningInstance();
 #endif
-        socket.write(data);
-        if (!socket.waitForBytesWritten(5000)) return SendResult::Failed;
-        const bool ready = socket.canReadLine() || socket.waitForReadyRead(5000);
-        if (ready && socket.readLine() == "OK\n") return SendResult::Accepted;
-        if (!ready && socket.bytesAvailable() == 0
+        if (socket.write(data) != data.size()) return SendResult::Failed;
+        // A legacy server can close the Windows pipe before the write wait completes.
+        // Check for a reply or a confirmed disconnect after either wait.
+        if (socket.bytesToWrite() > 0) socket.waitForBytesWritten(5000);
+        if (!socket.canReadLine() && socket.state() == QLocalSocket::ConnectedState && socket.bytesToWrite() == 0)
+            socket.waitForReadyRead(5000);
+#ifdef Q_OS_WIN
+        // Qt may still have a pending pipe-close notification after waitForReadyRead.
+        if (!socket.bytesAvailable() && socket.state() == QLocalSocket::ConnectedState)
+            socket.waitForDisconnected(0);
+#endif
+        if (socket.canReadLine())
+            return socket.readLine() == "OK\n" ? SendResult::Accepted : SendResult::Failed;
+        if (socket.bytesAvailable() == 0
             && (socket.error() == QLocalSocket::PeerClosedError || socket.state() == QLocalSocket::UnconnectedState))
             return SendResult::RejectedByDisconnect;
         return SendResult::Failed;
